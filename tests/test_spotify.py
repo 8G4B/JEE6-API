@@ -61,3 +61,33 @@ def test_fetch_random_track_keeps_track_when_genres_fail():
     assert result is not None
     assert result["name"] == "Test Track"
     assert result["genres"] == []
+
+
+def test_fetch_random_track_returns_actionable_error_when_spotify_fails():
+    client = MagicMock()
+    client.playlist_tracks.side_effect = RuntimeError("request failed")
+
+    with patch("app.routers.spotify._get_client", return_value=client):
+        result = spotify._fetch_random_track("playlist-id")
+
+    assert result == {
+        "error": "Spotify API 요청에 실패했습니다. API 서버 로그에서 원인을 확인해주세요."
+    }
+
+
+def test_fetch_random_track_reports_when_playlist_has_no_playable_tracks():
+    client = MagicMock()
+    client.playlist_tracks.side_effect = [
+        {"total": 1},
+        {"items": [{"track": {"id": None, "is_local": True}}]},
+    ]
+
+    with patch("app.routers.spotify._get_client", return_value=client):
+        result = spotify._fetch_random_track("playlist-id")
+
+    assert result == {
+        "error": (
+            "재생목록에서 재생 가능한 곡을 찾지 못했습니다. "
+            "재생목록에 공개된 Spotify 곡이 있는지 확인해주세요."
+        )
+    }

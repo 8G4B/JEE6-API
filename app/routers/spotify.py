@@ -133,10 +133,17 @@ def _fetch_random_track(playlist_id: str) -> dict | None:
             }
 
         logger.warning("Spotify 플레이리스트에서 유효한 곡을 찾지 못했습니다")
-        return None
+        return {
+            "error": (
+                "재생목록에서 재생 가능한 곡을 찾지 못했습니다. "
+                "재생목록에 공개된 Spotify 곡이 있는지 확인해주세요."
+            )
+        }
     except Exception:
         logger.exception("Spotify API 곡 조회 실패")
-        return None
+        return {
+            "error": "Spotify API 요청에 실패했습니다. API 서버 로그에서 원인을 확인해주세요."
+        }
 
 
 @router.get("/random")
@@ -151,4 +158,9 @@ async def random_track():
 
     if track:
         return track
-    return {"error": "곡을 가져오는데 실패했습니다."}
+    return {
+        "error": (
+            "Spotify에서 곡을 가져오지 못했습니다. "
+            "API 서버의 Spotify 인증 정보와 재생목록 접근 권한을 확인해주세요."
+        )
+    }
