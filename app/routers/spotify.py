@@ -4,7 +4,7 @@ import random
 import time
 from fastapi import APIRouter
 import spotipy
-from spotipy.oauth2 import SpotifyOAuth, SpotifyClientCredentials
+from spotipy.oauth2 import SpotifyOAuth, SpotifyClientCredentials, SpotifyOauthError
 from spotipy.cache_handler import MemoryCacheHandler
 from app.config import settings
 
@@ -44,13 +44,17 @@ def _get_client() -> spotipy.Spotify:
         )
         _client = spotipy.Spotify(auth_manager=auth_manager)
     else:
-        _client = spotipy.Spotify(
-            auth_manager=SpotifyClientCredentials(
-                client_id=settings.SPOTIFY_CLIENT_ID,
-                client_secret=settings.SPOTIFY_CLIENT_SECRET,
-            )
-        )
+        _client = _create_client_credentials()
     return _client
+
+
+def _create_client_credentials() -> spotipy.Spotify:
+    return spotipy.Spotify(
+        auth_manager=SpotifyClientCredentials(
+            client_id=settings.SPOTIFY_CLIENT_ID,
+            client_secret=settings.SPOTIFY_CLIENT_SECRET,
+        )
+    )
 
 
 def _fetch_random_track(playlist_id: str) -> dict | None:
@@ -139,6 +143,35 @@ def _fetch_random_track(playlist_id: str) -> dict | None:
                 "재생목록에 공개된 Spotify 곡이 있는지 확인해주세요."
             )
         }
+    except SpotifyOauthError as exc:
+        if (
+            exc.error == "invalid_grant"
+            and settings.SPOTIFY_CLIENT_ID
+            and settings.SPOTIFY_CLIENT_SECRET
+        ):
+            global _client
+            logger.warning(
+                "Spotify refresh token was rejected; retrying with app credentials"
+            )
+            _client = _create_client_credentials()
+            return _fetch_random_track(playlist_id)
+
+        logger.exception("Spotify OAuth 인증 실패")
+        return {
+            "error": (
+                "Spotify 인증에 실패했습니다. "
+                "Spotify 앱 자격 증명과 계정 권한을 확인해주세요."
+            )
+        }
+    except spotipy.SpotifyException as exc:
+        if exc.http_status in (403, 404):
+            logger.warning("Spotify 재생목록에 접근할 수 없습니다")
+            return None
+
+        logger.exception("Spotify API 곡 조회 실패")
+        return {
+            "error": "Spotify API 요청에 실패했습니다. API 서버 로그에서 원인을 확인해주세요."
+        }
     except Exception:
         logger.exception("Spotify API 곡 조회 실패")
         return {
@@ -152,15 +185,16 @@ async def random_track():
     if not playlist_ids:
         return {"error": "Spotify 설정이 되어있지 않습니다."}
 
-    playlist_id = random.choice(playlist_ids)
+    for playlist_id in random.sample(playlist_ids, len(playlist_ids)):
+        track = await asyncio.to_thread(_fetch_random_track, playlist_id)
+        if track and not track.get("error"):
+            return track
+        if track and track.get("error"):
+            return track
 
-    track = await asyncio.to_thread(_fetch_random_track, playlist_id)
-
-    if track:
-        return track
     return {
         "error": (
-            "Spotify에서 곡을 가져오지 못했습니다. "
-            "API 서버의 Spotify 인증 정보와 재생목록 접근 권한을 확인해주세요."
+            "Spotify 재생목록에서 재생 가능한 곡을 찾지 못했습니다. "
+            "접근할 수 있는 공개 재생목록이 설정되어 있는지 확인해주세요."
         )
     }
